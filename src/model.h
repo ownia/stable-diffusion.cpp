@@ -50,6 +50,8 @@ enum SDVersion {
     VERSION_PID,
     VERSION_IDEOGRAM4,
     VERSION_KREA2,
+    VERSION_DREAMLITE,
+    VERSION_DREAMLITE_MOBILE,
     VERSION_ESRGAN,
     VERSION_COUNT,
 };
@@ -189,6 +191,13 @@ static inline bool sd_version_is_ideogram4(SDVersion version) {
 
 static inline bool sd_version_is_krea2(SDVersion version) {
     if (version == VERSION_KREA2) {
+        return true;
+    }
+    return false;
+}
+
+static inline bool sd_version_is_dreamlite(SDVersion version) {
+    if (version == VERSION_DREAMLITE || version == VERSION_DREAMLITE_MOBILE) {
         return true;
     }
     return false;

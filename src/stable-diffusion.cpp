@@ -27,6 +27,7 @@
 #include "model/diffusion/hidream_o1.hpp"
 #include "model/diffusion/ideogram4.hpp"
 #include "model/diffusion/krea2.hpp"
+#include "model/diffusion/dreamlite.hpp"
 #include "model/diffusion/lens.hpp"
 #include "model/diffusion/ltxv.hpp"
 #include "model/diffusion/mmdit.hpp"
@@ -838,6 +839,18 @@ public:
                                                                      tensor_storage_map,
                                                                      "model.diffusion_model",
                                                                      model_manager);
+            } else if (sd_version_is_dreamlite(version)) {
+                cond_stage_model = std::make_shared<LLMEmbedder>(backend_for(SDBackendModule::TE),
+                                                                 tensor_storage_map,
+                                                                 version,
+                                                                 "",
+                                                                 true,
+                                                                 model_manager);
+                diffusion_model  = std::make_shared<DreamLiteUNetRunner>(backend_for(SDBackendModule::DIFFUSION),
+                                                                         tensor_storage_map,
+                                                                         "model.diffusion_model",
+                                                                         version,
+                                                                         model_manager);
             } else {  // SD1.x SD2.x SDXL
                 std::map<std::string, std::string> embbeding_map;
                 for (uint32_t i = 0; i < sd_ctx_params->embedding_count; i++) {
@@ -975,7 +988,7 @@ public:
                                             &vae_params_mem_size)) {
                     return false;
                 }
-            } else if (use_tae && !tae_preview_only) {
+            } else if ((use_tae || sd_version_is_dreamlite(version)) && !tae_preview_only) {
                 LOG_INFO("using TAE for encoding / decoding");
                 first_stage_model = create_tae(false);
                 first_stage_model->set_max_graph_vram_bytes(max_graph_vram_bytes_for_module(SDBackendModule::VAE));
@@ -1304,6 +1317,9 @@ public:
                     }
                 } else if (sd_version_is_flux2(version)) {
                     pred_type = FLUX2_FLOW_PRED;
+                } else if (sd_version_is_dreamlite(version)) {
+                    pred_type          = FLUX_FLOW_PRED;
+                    default_flow_shift = 1.16f;  // overridden dynamically per resolution
                 } else {
                     pred_type = EPS_PRED;
                 }
@@ -1332,8 +1348,13 @@ public:
                     break;
                 }
                 case FLUX_FLOW_PRED: {
-                    LOG_INFO("running in Flux FLOW mode");
-                    denoiser = std::make_shared<FluxFlowDenoiser>();
+                    if (sd_version_is_dreamlite(version)) {
+                        LOG_INFO("running in DreamLite FLOW mode");
+                        denoiser = std::make_shared<DreamLiteFlowDenoiser>();
+                    } else {
+                        LOG_INFO("running in Flux FLOW mode");
+                        denoiser = std::make_shared<FluxFlowDenoiser>();
+                    }
                     break;
                 }
                 case FLUX2_FLOW_PRED: {
@@ -1842,6 +1863,10 @@ public:
         }
         if (sd_version_is_z_image(version) || sd_version_is_ideogram4(version)) {
             return std::vector<float>{1000.f - t};
+        }
+        if (sd_version_is_dreamlite(version)) {
+            // FlowMatchEuler feeds timesteps = sigma * num_train_timesteps (1000)
+            return std::vector<float>{t * static_cast<float>(TIMESTEPS)};
         }
         return std::vector<float>{t};
     }

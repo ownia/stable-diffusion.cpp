@@ -1518,7 +1518,7 @@ struct LLMEmbedder : public Conditioner {
             arch = LLM::LLMArch::GPT_OSS_20B;
         } else if (sd_version_is_pid(version)) {
             arch = LLM::LLMArch::GEMMA2_2B;
-        } else if (sd_version_is_ideogram4(version) || sd_version_is_boogu_image(version) || sd_version_is_krea2(version)) {
+        } else if (sd_version_is_ideogram4(version) || sd_version_is_boogu_image(version) || sd_version_is_krea2(version) || sd_version_is_dreamlite(version)) {
             arch = LLM::LLMArch::QWEN3_VL;
         } else if (sd_version_is_z_image(version) || version == VERSION_OVIS_IMAGE || version == VERSION_FLUX2_KLEIN) {
             arch = LLM::LLMArch::QWEN3;
@@ -1925,6 +1925,67 @@ struct LLMEmbedder : public Conditioner {
             prompt_attn_range.second = static_cast<int>(prompt.size());
 
             prompt += "[/INST]";
+        } else if (sd_version_is_dreamlite(version)) {
+            prompt_template_encode_start_idx = 34;
+
+            const bool has_ref_images = llm->enable_vision && conditioner_params.ref_images != nullptr && !conditioner_params.ref_images->empty();
+            if (has_ref_images) {
+                LOG_INFO("DreamLiteEditPipeline");
+                prompt_template_encode_start_idx = 64;
+
+                int max_pixels          = 512 * 512;
+                int min_pixels          = 512 * 512;
+                std::string placeholder = "<|image_pad|>";
+                std::string img_prompt;
+
+                const auto& image = (*conditioner_params.ref_images)[0];
+                double factor     = llm->config.vision.patch_size * llm->config.vision.spatial_merge_size;
+                int height        = static_cast<int>(image.shape()[1]);
+                int width         = static_cast<int>(image.shape()[0]);
+                int h_bar         = static_cast<int>(std::round(height / factor) * factor);
+                int w_bar         = static_cast<int>(std::round(width / factor) * factor);
+                if (static_cast<double>(h_bar) * w_bar > max_pixels) {
+                    double beta = std::sqrt((height * width) / static_cast<double>(max_pixels));
+                    h_bar       = std::max(static_cast<int>(factor),
+                                           static_cast<int>(std::floor(height / beta / factor)) * static_cast<int>(factor));
+                    w_bar       = std::max(static_cast<int>(factor),
+                                           static_cast<int>(std::floor(width / beta / factor)) * static_cast<int>(factor));
+                } else if (static_cast<double>(h_bar) * w_bar < min_pixels) {
+                    double beta = std::sqrt(static_cast<double>(min_pixels) / (height * width));
+                    h_bar       = static_cast<int>(std::ceil(height * beta / factor)) * static_cast<int>(factor);
+                    w_bar       = static_cast<int>(std::ceil(width * beta / factor)) * static_cast<int>(factor);
+                }
+
+                auto resized_image = clip_preprocess(image, w_bar, h_bar);
+                auto image_embed   = llm->encode_image(n_threads, resized_image, false, true, true);
+                GGML_ASSERT(!image_embed.empty());
+
+                prompt              = "<|im_start|>system\nDescribe the image by detailing the color, shape, size, texture, quantity, text, spatial relationships of the objects and background:<|im_end|>\n<|im_start|>user\n<|vision_start|>";
+                int image_embed_idx = static_cast<int>(tokenizer->encode(prompt, nullptr).size());
+                image_embeds.emplace_back(image_embed_idx, image_embed);
+
+                int64_t num_image_tokens = image_embed.shape()[1];
+                img_prompt.reserve(static_cast<size_t>(num_image_tokens) * placeholder.size());
+                for (int j = 0; j < num_image_tokens; j++) {
+                    img_prompt += placeholder;
+                }
+                prompt += img_prompt + "<|vision_end|>";
+
+                std::string edit_prefix = "[Edit]: A diptych with two side-by-side images of the same scene. Compared to the right side, the left one has ";
+                prompt_attn_range.first = static_cast<int>(prompt.size());
+                prompt += edit_prefix + conditioner_params.text;
+                prompt_attn_range.second = static_cast<int>(prompt.size());
+
+                prompt += "<|im_end|>\n<|im_start|>assistant\n";
+            } else {
+                prompt = "<|im_start|>system\nDescribe the image by detailing the color, shape, size, texture, quantity, text, spatial relationships of the objects and background:<|im_end|>\n<|im_start|>user\n";
+
+                prompt_attn_range.first = static_cast<int>(prompt.size());
+                prompt += "[Generate]: " + conditioner_params.text;
+                prompt_attn_range.second = static_cast<int>(prompt.size());
+
+                prompt += "<|im_end|>\n<|im_start|>assistant\n";
+            }
         } else if (sd_version_is_ideogram4(version)) {
             prompt_template_encode_start_idx = 0;
             out_layers                       = {1, 4, 7, 10, 13, 16, 19, 22, 25, 28, 31, 34, 36};
@@ -2089,6 +2150,12 @@ struct LLMEmbedder : public Conditioner {
         SDCondition result;
         result.c_crossattn        = std::move(hidden_states);
         result.extra_c_crossattns = std::move(extra_hidden_states_vec);
+        if (sd_version_is_dreamlite(version)) {
+            // DreamLite add_time_ids = [width, height] (original pixel size)
+            float w = static_cast<float>(conditioner_params.width);
+            float h = static_cast<float>(conditioner_params.height);
+            result.c_vector = sd::Tensor<float>({2}, std::vector<float>{w, h});
+        }
         return result;
     }
 };

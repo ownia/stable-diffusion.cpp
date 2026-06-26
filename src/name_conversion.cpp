@@ -1213,6 +1213,17 @@ std::string convert_tensor_name(std::string name, SDVersion version) {
         name = convert_qwen3_vl_vision_name(std::move(name));
     }
 
+    if (sd_version_is_dreamlite(version) && starts_with(name, "text_encoders.llm.")) {
+        // DreamLite bundles a Qwen3-VL text encoder converted directly from the HF
+        // transformers checkpoint, which nests the language model under
+        // `model.language_model.` and the vision tower under `model.visual.`.
+        static const std::vector<std::pair<std::string, std::string>> dreamlite_llm_prefix_map{
+            {"text_encoders.llm.model.language_model.", "text_encoders.llm.model."},
+            {"text_encoders.llm.model.visual.", "text_encoders.llm.visual."},
+        };
+        replace_with_prefix_map(name, dreamlite_llm_prefix_map);
+    }
+
     // diffusion model
     {
         for (const auto& prefix : diffuison_model_prefix_vec) {
@@ -1240,7 +1251,7 @@ std::string convert_tensor_name(std::string name, SDVersion version) {
         for (const auto& prefix : first_stage_model_prefix_vec) {
             if (starts_with(name, prefix)) {
                 name = convert_first_stage_model_name(name.substr(prefix.size()), prefix);
-                if (version == VERSION_SDXS_512_DS || version == VERSION_SDXS_09) {
+                if (version == VERSION_SDXS_512_DS || version == VERSION_SDXS_09 || sd_version_is_dreamlite(version)) {
                     name = "tae." + name;
                 } else {
                     name = prefix + name;

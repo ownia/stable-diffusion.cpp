@@ -182,6 +182,9 @@ namespace LLM {
 
             config.num_layers          = 0;
             int detected_vision_layers = 0;
+            int64_t detected_q_proj_out = 0;
+            int64_t detected_k_proj_out = 0;
+            int detected_attn_head_dim  = 0;
             for (const auto& [name, tensor_storage] : tensor_storage_map) {
                 if (!starts_with(name, prefix)) {
                     continue;
@@ -202,6 +205,11 @@ namespace LLM {
                     }
                     if (contains(name, "visual.patch_embed.bias")) {
                         config.vision.hidden_size = tensor_storage.ne[0];
+                    }
+                    if (contains(name, "visual.patch_embed.proj.weight")) {
+                        // non-split Conv3d patch embed: ne = [patch, patch, temporal_patch, in_channels * hidden_size]
+                        config.vision.patch_size          = static_cast<int>(tensor_storage.ne[0]);
+                        config.vision.temporal_patch_size = static_cast<int>(tensor_storage.ne[2]);
                     }
                     if (contains(name, "visual.pos_embed.weight")) {
                         config.vision.hidden_size             = tensor_storage.ne[0];
@@ -249,9 +257,25 @@ namespace LLM {
                 if (contains(name, "layers.0.mlp.experts.gate_proj.weight")) {
                     config.intermediate_size = tensor_storage.ne[1];
                 }
+                if (contains(name, "layers.0.self_attn.q_proj.weight")) {
+                    detected_q_proj_out = tensor_storage.ne[1];
+                }
+                if (contains(name, "layers.0.self_attn.k_proj.weight")) {
+                    detected_k_proj_out = tensor_storage.ne[1];
+                }
+                if (contains(name, "layers.0.self_attn.q_norm.weight")) {
+                    detected_attn_head_dim = static_cast<int>(tensor_storage.ne[0]);
+                }
             }
             if (arch == LLMArch::QWEN3 && config.num_layers == 28) {
                 config.num_heads = 16;
+            }
+            if (arch == LLMArch::QWEN3_VL && detected_attn_head_dim > 0 && detected_q_proj_out > 0) {
+                config.head_dim  = detected_attn_head_dim;
+                config.num_heads = static_cast<int>(detected_q_proj_out / detected_attn_head_dim);
+                if (detected_k_proj_out > 0) {
+                    config.num_kv_heads = static_cast<int>(detected_k_proj_out / detected_attn_head_dim);
+                }
             }
             if (detected_vision_layers > 0) {
                 config.vision.num_layers = detected_vision_layers;

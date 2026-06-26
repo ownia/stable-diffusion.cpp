@@ -457,6 +457,10 @@ SDVersion ModelLoader::get_sd_version() {
             tensor_storage.name.find("model.diffusion_model.text_fusion.projector.weight") != std::string::npos) {
             return VERSION_KREA2;
         }
+        if (tensor_storage.name.find("down_blocks.0.resnets.0.conv1.depthwise.weight") != std::string::npos ||
+            tensor_storage.name.find("model.diffusion_model.down_blocks.0.resnets.0.conv1.depthwise.weight") != std::string::npos) {
+            return VERSION_DREAMLITE;
+        }
         if (tensor_storage.name.find("model.diffusion_model.nerf_final_layer_conv.") != std::string::npos) {
             return VERSION_CHROMA_RADIANCE;
         }

@@ -55,6 +55,7 @@ API and command-line option may change frequently.***
     - [Krea2](./docs/krea2.md)
     - [HiDream-O1-Image](./docs/hidream_o1_image.md)
     - [Ideogram4](./docs/ideogram4.md)
+    - [DreamLite (base/mobile)](./docs/dreamlite.md)
   - Image Edit Models
     - [FLUX.1-Kontext-dev](./docs/kontext.md)
     - [Qwen Image Edit series](./docs/qwen_image_edit.md)

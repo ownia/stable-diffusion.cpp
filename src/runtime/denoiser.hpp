@@ -1038,6 +1038,31 @@ struct Flux2FlowDenoiser : public FluxFlowDenoiser {
     }
 };
 
+struct DreamLiteFlowDenoiser : public FluxFlowDenoiser {
+    DreamLiteFlowDenoiser() = default;
+
+    // FlowMatchEulerDiscreteScheduler dynamic shift (calculate_shift in diffusers).
+    static float calculate_shift(int image_seq_len,
+                                 int base_seq_len = 256,
+                                 int max_seq_len  = 4096,
+                                 float base_shift = 0.5f,
+                                 float max_shift  = 1.16f) {
+        float m = (max_shift - base_shift) / static_cast<float>(max_seq_len - base_seq_len);
+        float b = base_shift - m * static_cast<float>(base_seq_len);
+        return static_cast<float>(image_seq_len) * m + b;
+    }
+
+    std::vector<float> get_sigmas(uint32_t n, int image_seq_len, scheduler_t scheduler_type, SDVersion version, const char* extra_sample_args = nullptr) override {
+        // DreamLite computes the sequence length on the latent grid divided into 2x2
+        // patches; sd.cpp passes the raw latent-grid area here, hence the /4.
+        int seq  = std::max(1, image_seq_len / 4);
+        float mu = calculate_shift(seq);
+        LOG_DEBUG("DreamLiteFlowDenoiser: image_seq_len=%d set shift to %.3f", seq, mu);
+        set_shift(mu);
+        return Denoiser::get_sigmas(n, image_seq_len, scheduler_type, version, extra_sample_args);
+    }
+};
+
 typedef std::function<sd::guidance::GuiderOutput(const sd::Tensor<float>&, float, int)> denoise_cb_t;
 
 static std::pair<float, float> get_ancestral_step(float sigma_from,
